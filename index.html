@@ -127,7 +127,7 @@ function startRain(){
    }
    rainGain.gain.cancelScheduledValues(audioCtx.currentTime);
    rainGain.gain.setValueAtTime(0,audioCtx.currentTime);
-   rainGain.gain.linearRampToValueAtTime(.055,audioCtx.currentTime+2.5);
+   rainGain.gain.linearRampToValueAtTime(.16,audioCtx.currentTime+2.5);
    const p=rainElement.play();
    if(p&&p.catch)p.catch(()=>{rainAudioError=true;syncRainUI()});
  }catch(e){rainAudioError=true;syncRainUI();console.info('Rain ambience unavailable:',e)}
