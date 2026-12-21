@@ -72,7 +72,7 @@ function launchVoice(phase,up,seconds,offset=0){
  const src=audioCtx.createBufferSource(),gain=audioCtx.createGain();
  const timingFrames=Math.floor(Math.random()*3)-1; // -1, 0, +1 frame at 30fps
  src.buffer=guideBuffer(seconds,up,nextPerformance(up),timingFrames);src.connect(gain);gain.connect(audioCtx.destination);
- gain.gain.value=.35;
+ gain.gain.value=.175;
  const elapsed=Math.max(0,Math.min(seconds-.001,offset));
  src.start(0,elapsed);activeVoice=src;soundingPhase=phase;
  src.onended=()=>{if(activeVoice===src)activeVoice=null};
@@ -88,7 +88,7 @@ soundButton.addEventListener('click',()=>{
    https://commons.wikimedia.org/wiki/File:Rain_(1).ogg
    The MP3 is a Wikimedia transcoding; original OGG is fallback.
    External media requires a network connection on first use. */
-let rainOn=false,rainElement=null,rainGain=null,rainMediaSource=null,rainAudioError=false;
+let rainOn=false,rainGain=null,rainSource=null,rainBuffer=null,rainLoadPromise=null,rainAudioError=false;
 const rainButton=$('rainToggle');
 try{rainOn=localStorage.getItem('hitoiki-rain')==='on'}catch{}
 function syncRainUI(){
@@ -96,48 +96,74 @@ function syncRainUI(){
  const txt=rainAudioError&&rainOn?'雨音　接続不可':rainOn?'雨音　オン':'雨音　オフ';
  rainButton.textContent=txt;rainButton.setAttribute('aria-label',txt.replace('　',' '));
 }
-function setupRain(){
- if(rainElement)return;
- rainElement=new Audio();
- rainElement.preload='auto';
- rainElement.crossOrigin='anonymous';
- rainElement.loop=true;
- rainElement.playsInline=true;
- rainElement.src='https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0e/Rain_%281%29.ogg/Rain_%281%29.ogg.mp3';
- rainElement.addEventListener('error',()=>{
-   if(!rainElement.dataset.fallback){
-     rainElement.dataset.fallback='true';
-     rainElement.src='https://upload.wikimedia.org/wikipedia/commons/0/0e/Rain_%281%29.ogg';
-     if(rainOn&&timer)rainElement.play().catch(()=>{rainAudioError=true;syncRainUI()});
-   }else{rainAudioError=true;syncRainUI()}
- });
+const rainUrls=[
+ 'https://upload.wikimedia.org/wikipedia/commons/transcoded/0/0e/Rain_%281%29.ogg/Rain_%281%29.ogg.mp3',
+ 'https://upload.wikimedia.org/wikipedia/commons/0/0e/Rain_%281%29.ogg'
+];
+async function loadRainBuffer(){
+ if(rainBuffer)return rainBuffer;
+ if(rainLoadPromise)return rainLoadPromise;
+ rainLoadPromise=(async()=>{
+  if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  let decoded,lastError;
+  for(const url of rainUrls){
+   try{
+    const response=await fetch(url,{mode:'cors'});
+    if(!response.ok)throw new Error('Rain download '+response.status);
+    const bytes=await response.arrayBuffer();
+    decoded=await audioCtx.decodeAudioData(bytes);
+    break;
+   }catch(e){lastError=e}
+  }
+  if(!decoded)throw lastError||new Error('Rain decoding failed');
+  // Create a gapless loop: overlap the original ending with the beginning.
+  // The blended initial overlap equals the last samples of the shortened loop at its boundary.
+  const rate=decoded.sampleRate,overlap=Math.min(Math.round(rate*3.5),Math.round(decoded.length*.15));
+  const size=decoded.length-overlap;
+  const result=audioCtx.createBuffer(decoded.numberOfChannels,size,rate);
+  for(let ch=0;ch<decoded.numberOfChannels;ch++){
+   const original=decoded.getChannelData(ch),out=result.getChannelData(ch);
+   out.set(original.subarray(0,size));
+   for(let i=0;i<overlap;i++){
+    const x=i/Math.max(1,overlap-1);
+    const blend=x*x*(3-2*x);
+    out[i]=original[size+i]*(1-blend)+original[i]*blend;
+   }
+  }
+  rainBuffer=result;
+  return result;
+ })();
+ try{return await rainLoadPromise}
+ finally{rainLoadPromise=null}
 }
-function startRain(){
+let rainSession=0;
+async function startRain(){
  if(!rainOn||!timer)return;
+ const session=++rainSession;
  rainAudioError=false;syncRainUI();
  try{
-   if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
-   audioCtx.resume().catch(()=>{});
-   setupRain();
-   if(!rainMediaSource){
-     rainMediaSource=audioCtx.createMediaElementSource(rainElement);
-     rainGain=audioCtx.createGain();
-     rainMediaSource.connect(rainGain);
-     rainGain.connect(audioCtx.destination);
-   }
-   rainGain.gain.cancelScheduledValues(audioCtx.currentTime);
-   rainGain.gain.setValueAtTime(0,audioCtx.currentTime);
-   rainGain.gain.linearRampToValueAtTime(.30,audioCtx.currentTime+2.5);
-   const p=rainElement.play();
-   if(p&&p.catch)p.catch(()=>{rainAudioError=true;syncRainUI()});
- }catch(e){rainAudioError=true;syncRainUI();console.info('Rain ambience unavailable:',e)}
+  if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  await audioCtx.resume();
+  const buffer=await loadRainBuffer();
+  if(!timer||!rainOn||session!==rainSession)return;
+  if(rainSource){try{rainSource.stop()}catch{} rainSource=null}
+  if(!rainGain){rainGain=audioCtx.createGain();rainGain.connect(audioCtx.destination)}
+  const src=audioCtx.createBufferSource();src.buffer=buffer;src.loop=true;
+  src.connect(rainGain);
+  const now=audioCtx.currentTime;
+  rainGain.gain.cancelScheduledValues(now);
+  rainGain.gain.setValueAtTime(0,now);
+  rainGain.gain.linearRampToValueAtTime(.30,now+2.5);
+  rainSource=src;src.start(now);
+  src.onended=()=>{if(rainSource===src)rainSource=null};
+ }catch(e){
+  if(session===rainSession){rainAudioError=true;syncRainUI();console.info('Rain ambience unavailable:',e)}
+ }
 }
 function stopRain(){
- if(rainGain&&audioCtx){
-   rainGain.gain.cancelScheduledValues(audioCtx.currentTime);
-   rainGain.gain.setValueAtTime(0,audioCtx.currentTime);
- }
- if(rainElement){rainElement.pause();try{rainElement.currentTime=0}catch{}}
+ ++rainSession;
+ if(rainGain&&audioCtx){const now=audioCtx.currentTime;rainGain.gain.cancelScheduledValues(now);rainGain.gain.setValueAtTime(0,now)}
+ if(rainSource){try{rainSource.stop()}catch{} rainSource=null}
 }
 rainButton.addEventListener('click',()=>{
  rainOn=!rainOn;rainAudioError=false;syncRainUI();
