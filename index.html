@@ -72,7 +72,7 @@ function launchVoice(phase,up,seconds,offset=0){
  const src=audioCtx.createBufferSource(),gain=audioCtx.createGain();
  const timingFrames=Math.floor(Math.random()*3)-1; // -1, 0, +1 frame at 30fps
  src.buffer=guideBuffer(seconds,up,nextPerformance(up),timingFrames);src.connect(gain);gain.connect(audioCtx.destination);
- gain.gain.value=.65;
+ gain.gain.value=.35;
  const elapsed=Math.max(0,Math.min(seconds-.001,offset));
  src.start(0,elapsed);activeVoice=src;soundingPhase=phase;
  src.onended=()=>{if(activeVoice===src)activeVoice=null};
@@ -127,7 +127,7 @@ function startRain(){
    }
    rainGain.gain.cancelScheduledValues(audioCtx.currentTime);
    rainGain.gain.setValueAtTime(0,audioCtx.currentTime);
-   rainGain.gain.linearRampToValueAtTime(.16,audioCtx.currentTime+2.5);
+   rainGain.gain.linearRampToValueAtTime(.30,audioCtx.currentTime+2.5);
    const p=rainElement.play();
    if(p&&p.catch)p.catch(()=>{rainAudioError=true;syncRainUI()});
  }catch(e){rainAudioError=true;syncRainUI();console.info('Rain ambience unavailable:',e)}
