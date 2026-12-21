@@ -29,9 +29,9 @@ function nextPerformance(isIn){
  previousPerformance[direction]=variant;
  return variant;
 }
-function guideBuffer(sec,isIn,variant=0){
+function guideBuffer(sec,isIn,variant=0,timingFrames=0){
  if(!audioCtx)return null;
- const k=sec+':'+isIn+':'+variant;if(guideBuffers.has(k))return guideBuffers.get(k);
+ const k=sec+':'+isIn+':'+variant+':'+timingFrames;if(guideBuffers.has(k))return guideBuffers.get(k);
  const rate=audioCtx.sampleRate,n=Math.max(1,Math.round(rate*sec));
  const buffer=audioCtx.createBuffer(1,n,rate),samples=buffer.getChannelData(0);
  let seed=((isIn?93021:493021)+sec*1234567+variant*104729)>>>0;
@@ -58,7 +58,8 @@ function guideBuffer(sec,isIn,variant=0){
   const noise=random();noiseLP+=(noise-noiseLP)*Math.min(1,2*Math.PI*700/rate);
   const texture=.018*noiseLP +.006*random();
   // V4-inspired soft attack, quintic easing and exact silence at end of phase.
-  const attack=smooth5(t/.45),fall=1-smooth5((p-.13)/.87),last=1-smooth5((p-.73)/.27);
+  // Shift only the soft attack by up to one 30fps frame, keeping the end fixed.
+  const attack=smooth5((t-timingFrames/30)/.45),fall=1-smooth5((p-.13)/.87),last=1-smooth5((p-.73)/.27);
   const env=attack*(.2+.8*fall)*last;
   samples[i]=Math.max(-1,Math.min(1,(tone*(1+.035*interp(knots2,.68))+texture)*env*.17*touch.weight));
  }
@@ -69,7 +70,8 @@ function launchVoice(phase,up,seconds,offset=0){
  if(soundingPhase===phase)return;
  endVoice();
  const src=audioCtx.createBufferSource(),gain=audioCtx.createGain();
- src.buffer=guideBuffer(seconds,up,nextPerformance(up));src.connect(gain);gain.connect(audioCtx.destination);
+ const timingFrames=Math.floor(Math.random()*3)-1; // -1, 0, +1 frame at 30fps
+ src.buffer=guideBuffer(seconds,up,nextPerformance(up),timingFrames);src.connect(gain);gain.connect(audioCtx.destination);
  gain.gain.value=.65;
  const elapsed=Math.max(0,Math.min(seconds-.001,offset));
  src.start(0,elapsed);activeVoice=src;soundingPhase=phase;
