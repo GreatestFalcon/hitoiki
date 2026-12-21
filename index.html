@@ -72,7 +72,7 @@ function launchVoice(phase,up,seconds,offset=0){
  const src=audioCtx.createBufferSource(),gain=audioCtx.createGain();
  const timingFrames=Math.floor(Math.random()*3)-1; // -1, 0, +1 frame at 30fps
  src.buffer=guideBuffer(seconds,up,nextPerformance(up),timingFrames);src.connect(gain);gain.connect(audioCtx.destination);
- gain.gain.value=.175;
+ gain.gain.value=.175*Math.pow(10,-10/20);
  const elapsed=Math.max(0,Math.min(seconds-.001,offset));
  src.start(0,elapsed);activeVoice=src;soundingPhase=phase;
  src.onended=()=>{if(activeVoice===src)activeVoice=null};
@@ -116,19 +116,36 @@ async function loadRainBuffer(){
    }catch(e){lastError=e}
   }
   if(!decoded)throw lastError||new Error('Rain decoding failed');
-  // Create a gapless loop: overlap the original ending with the beginning.
-  // The blended initial overlap equals the last samples of the shortened loop at its boundary.
-  const rate=decoded.sampleRate,overlap=Math.min(Math.round(rate*3.5),Math.round(decoded.length*.15));
+  // Build a periodic soundscape by crossfading the last ~9 seconds into
+  // the opening of the recording. Fade coefficients are continuous at both
+  // joins, and the entire sound repeats sample-continuously.
+  const rate=decoded.sampleRate;
+  const overlap=Math.min(Math.round(rate*9),Math.floor(decoded.length*.27));
   const size=decoded.length-overlap;
+  if(overlap<128||size<=overlap)throw new Error('Rain recording too short to loop');
   const result=audioCtx.createBuffer(decoded.numberOfChannels,size,rate);
   for(let ch=0;ch<decoded.numberOfChannels;ch++){
    const original=decoded.getChannelData(ch),out=result.getChannelData(ch);
    out.set(original.subarray(0,size));
+   // Put the blend at the start: [end tail -> early start]. The resulting
+   // loop closes via consecutive samples of the original source at its end.
    for(let i=0;i<overlap;i++){
-    const x=i/Math.max(1,overlap-1);
-    const blend=x*x*(3-2*x);
-    out[i]=original[size+i]*(1-blend)+original[i]*blend;
+    const u=i/(overlap-1),e=u*u*u*(10+u*(-15+6*u));
+    const a=Math.cos(e*Math.PI/2),b=Math.sin(e*Math.PI/2);
+    // Equal-power crossfade keeps the ambience from perceptibly dipping.
+    out[i]=original[size+i]*a+original[i]*b;
    }
+   // Match last to first on the periodic boundary over a short, gentle
+   // declick interval while leaving the long rain fade intact.
+   const join=Math.min(Math.round(rate*.06),Math.floor(size*.003));
+   const a0=out[0],a1=out[size-1];
+   const difference=a1-a0;
+   for(let i=0;i<join;i++){
+    const q=(i+1)/(join+1);
+    out[size-join+i]-=difference*q*q*(3-2*q);
+   }
+   // exact endpoint matching helps prevent clicks in audio-looping engines.
+   out[size-1]=out[0];
   }
   rainBuffer=result;
   return result;
